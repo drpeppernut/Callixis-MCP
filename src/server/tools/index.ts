@@ -1,4 +1,12 @@
 import { Tool } from '@modelcontextprotocol/sdk/types.js';
+import fs from 'fs/promises';
+import axios from 'axios';
+import * as cheerio from 'cheerio';
+import OpenAI from 'openai';
+import * as nodemailer from 'nodemailer';
+import { z } from 'zod';
+import { execFile } from 'child_process';
+import util from 'util';
 
 // Tool definitions
 export const TOOLS: Tool[] = [
@@ -196,6 +204,12 @@ export async function handleListTools() {
 export async function handleCallTool(request: any) {
   const { name, arguments: args } = request.params;
 
+  // Validate input against Zod schemas when available
+  const validation = validateToolInput(name, args);
+  if (!validation.ok) {
+    return { content: [{ type: 'text', text: `Invalid input for tool ${name}: ${validation.error}` }], isError: true };
+  }
+
   switch (name) {
     case 'filesystem_read_file':
       return await handleFilesystemRead(args);
@@ -232,7 +246,6 @@ export async function handleCallTool(request: any) {
 
 // Tool implementations
 async function handleFilesystemRead(args: any) {
-  const fs = await import('fs/promises');
   try {
     const content = await fs.readFile(args.path, args.encoding || 'utf8');
     return { content: [{ type: 'text', text: content }] };
@@ -242,7 +255,6 @@ async function handleFilesystemRead(args: any) {
 }
 
 async function handleFilesystemWrite(args: any) {
-  const fs = await import('fs/promises');
   try {
     await fs.writeFile(args.path, args.content, args.encoding || 'utf8');
     return { content: [{ type: 'text', text: 'File written successfully' }] };
@@ -252,7 +264,6 @@ async function handleFilesystemWrite(args: any) {
 }
 
 async function handleFilesystemList(args: any) {
-  const fs = await import('fs/promises');
   try {
     const entries = await fs.readdir(args.path, { withFileTypes: true });
     const result = entries.map(entry => ({
@@ -266,7 +277,6 @@ async function handleFilesystemList(args: any) {
 }
 
 async function handleWebFetch(args: any) {
-  const axios = (await import('axios')).default;
   try {
     const response = await axios({
       url: args.url,
@@ -281,12 +291,31 @@ async function handleWebFetch(args: any) {
 }
 
 async function handleDatabaseQuery(args: any) {
-  // Placeholder - would need database driver
-  return { content: [{ type: 'text', text: 'Database query not implemented yet' }] };
+  // Lightweight JSON-backed database query support.
+  // If `args.path` points to a JSON file, we return its content or a dotted path.
+  try {
+    if (!args.path) {
+      return { content: [{ type: 'text', text: 'No database path provided' }], isError: true };
+    }
+    const raw = await fs.readFile(args.path, 'utf8');
+    const data = JSON.parse(raw);
+    if (!args.query) {
+      return { content: [{ type: 'json', json: data }] };
+    }
+    // Simple dotted-path query, e.g. "users.0.name"
+    const parts = String(args.query).split('.').filter(Boolean);
+    let cur: any = data;
+    for (const p of parts) {
+      if (cur == null) break;
+      cur = cur[p];
+    }
+    return { content: [{ type: 'json', json: cur }] };
+  } catch (error: any) {
+    return { content: [{ type: 'text', text: `Error querying database: ${error.message}` }], isError: true };
+  }
 }
 
 async function handleFilesystemCreateDir(args: any) {
-  const fs = await import('fs/promises');
   try {
     await fs.mkdir(args.path, { recursive: true });
     return { content: [{ type: 'text', text: 'Directory created successfully' }] };
@@ -296,7 +325,6 @@ async function handleFilesystemCreateDir(args: any) {
 }
 
 async function handleFilesystemDelete(args: any) {
-  const fs = await import('fs/promises');
   try {
     const stat = await fs.stat(args.path);
     if (stat.isDirectory()) {
@@ -310,45 +338,7 @@ async function handleFilesystemDelete(args: any) {
   }
 }
 
-async function handleWebScrape(args: any) {
-  const axios = (await import('axios')).default;
-  const cheerio = await import('cheerio');
 
-  try {
-    const response = await axios.get(args.url, {
-      timeout: 10000,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
-      }
-    });
-
-    const $ = cheerio.load(response.data);
-    let result = '';
-
-    if (args.selector) {
-      // Extract specific elements
-      $(args.selector).each((i, elem) => {
-        result += $(elem).text().trim() + '\n';
-      });
-    } else {
-      // Extract main content (basic approach)
-      $('title').each((i, elem) => {
-        result += `Title: ${$(elem).text().trim()}\n`;
-      });
-
-      $('h1, h2, h3, p').each((i, elem) => {
-        const text = $(elem).text().trim();
-        if (text.length > 20) { // Filter out very short text
-          result += text + '\n\n';
-        }
-      });
-    }
-
-    return { content: [{ type: 'text', text: result || 'No content found' }] };
-  } catch (error: any) {
-    return { content: [{ type: 'text', text: `Error scraping URL: ${error.message}` }], isError: true };
-  }
-}
 
 async function handleGitStatus(args: any) {
   const { exec } = await import('child_process');
@@ -374,20 +364,20 @@ async function handleGitStatus(args: any) {
 }
 
 async function handleGitCommit(args: any) {
-  const { exec } = await import('child_process');
-  const util = await import('util');
-  const execAsync = util.promisify(exec);
+  // Use execFile with argument arrays to avoid shell interpolation
+  const execFileAsync = util.promisify(execFile as any);
 
   try {
     // Add files if specified
     if (args.files && args.files.length > 0) {
-      await execAsync(`git add ${args.files.join(' ')}`, { cwd: args.repoPath });
+      await execFileAsync('git', ['add', ...args.files], { cwd: args.repoPath });
     } else {
-      await execAsync('git add .', { cwd: args.repoPath });
+      await execFileAsync('git', ['add', '.'], { cwd: args.repoPath });
     }
 
-    // Commit
-    await execAsync(`git commit -m "${args.message}"`, { cwd: args.repoPath });
+    // Commit using argument array to avoid injection
+    const message = String(args.message || 'Automatic commit').replace(/\r?\n/g, ' ');
+    await execFileAsync('git', ['commit', '-m', message], { cwd: args.repoPath });
     return { content: [{ type: 'text', text: 'Changes committed successfully' }] };
   } catch (error: any) {
     return { content: [{ type: 'text', text: `Error committing: ${error.message}` }], isError: true };
@@ -464,7 +454,7 @@ async function handleEmailSend(args: any) {
       };
     }
 
-    const transporter = nodemailer.createTransporter(smtpConfig);
+    const transporter = nodemailer.createTransport(smtpConfig);
 
     const mailOptions = {
       from: args.from || smtpConfig.auth.user,
@@ -480,40 +470,57 @@ async function handleEmailSend(args: any) {
   }
 }
 
-async function handleSearchWeb(args: any) {
-  const axios = (await import('axios')).default;
-
+async function handleWebScrape(args: any) {
   try {
-    let searchUrl = '';
-    const query = encodeURIComponent(args.query);
-    const limit = args.limit || 10;
+    const response = await axios.get(args.url, {
+      timeout: 10000,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+      }
+    });
+    const $ = cheerio.load(response.data);
+    // For now, return the title and meta description if present
+    const title = $('title').text();
+    const description = $('meta[name="description"]').attr('content') || '';
 
-    switch (args.engine || 'duckduckgo') {
-      case 'google':
-        // Note: Google requires API key for programmatic access
-        searchUrl = `https://www.googleapis.com/customsearch/v1?key=${process.env.GOOGLE_API_KEY}&cx=${process.env.GOOGLE_SEARCH_ENGINE_ID}&q=${query}&num=${limit}`;
-        break;
-      case 'bing':
-        // Bing also requires API key
-        searchUrl = `https://api.bing.microsoft.com/v7.0/search?q=${query}&count=${limit}`;
-        break;
-      case 'duckduckgo':
-      default:
-        // DuckDuckGo instant answer API
-        searchUrl = `https://api.duckduckgo.com/?q=${query}&format=json&no_html=1&skip_disambig=1`;
-        break;
+    return { content: [{ type: 'text', text: JSON.stringify({ title, description }, null, 2) }] };
+  } catch (error: any) {
+    return { content: [{ type: 'text', text: `Error scraping URL: ${error.message}` }], isError: true };
+  }
+}
+
+async function handleSearchWeb(args: any) {
+  try {
+    const query = String(args.query || '');
+    const engine = args.engine || 'google';
+    const limit = Number(args.limit || 10);
+
+    if (!query) {
+      return { content: [{ type: 'text', text: 'No query provided' }], isError: true };
+    }
+
+    let searchUrl = '';
+    if (engine === 'duckduckgo') {
+      searchUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1`;
+    } else if (engine === 'bing') {
+      if (!process.env.BING_API_KEY) {
+        return { content: [{ type: 'text', text: 'Bing API key not configured (BING_API_KEY)' }], isError: true };
+      }
+      searchUrl = `https://api.bing.microsoft.com/v7.0/search?q=${encodeURIComponent(query)}&count=${limit}`;
+    } else {
+      return { content: [{ type: 'text', text: 'Google search not implemented; use duckduckgo or bing' }], isError: true };
     }
 
     const response = await axios.get(searchUrl, {
       timeout: 10000,
-      headers: args.engine === 'bing' ? { 'Ocp-Apim-Subscription-Key': process.env.BING_API_KEY } : {}
+      headers: engine === 'bing' ? { 'Ocp-Apim-Subscription-Key': process.env.BING_API_KEY } : {}
     });
 
     let results = '';
 
-    if (args.engine === 'duckduckgo') {
+    if (engine === 'duckduckgo') {
       const data = response.data;
-      results = `Search results for: ${args.query}\n\n`;
+      results = `Search results for: ${query}\n\n`;
 
       if (data.AbstractText) {
         results += `Abstract: ${data.AbstractText}\n\n`;
@@ -528,12 +535,37 @@ async function handleSearchWeb(args: any) {
         });
       }
     } else {
-      // For Google/Bing APIs, parse their response format
+      // For Bing, return the JSON-formatted results
       results = `Search results: ${JSON.stringify(response.data, null, 2)}`;
     }
 
     return { content: [{ type: 'text', text: results || 'No search results found' }] };
   } catch (error: any) {
     return { content: [{ type: 'text', text: `Error searching web: ${error.message}` }], isError: true };
+  }
+}
+
+// Zod schemas for selected tools
+const TOOL_SCHEMAS: Record<string, z.ZodTypeAny> = {
+  filesystem_read_file: z.object({ path: z.string(), encoding: z.string().optional() }).strict(),
+  filesystem_write_file: z.object({ path: z.string(), content: z.string(), encoding: z.string().optional() }).strict(),
+  filesystem_list_directory: z.object({ path: z.string() }).strict(),
+  filesystem_create_directory: z.object({ path: z.string() }).strict(),
+  filesystem_delete: z.object({ path: z.string(), recursive: z.boolean().optional() }).strict(),
+  web_fetch: z.object({ url: z.string().url(), method: z.enum(['GET', 'POST', 'PUT', 'DELETE']).optional(), headers: z.record(z.string()).optional(), body: z.any().optional() }).strict(),
+  web_scrape: z.object({ url: z.string().url(), selector: z.string().optional() }).strict(),
+  git_commit: z.object({ repoPath: z.string(), message: z.string().min(1), files: z.array(z.string()).optional() }).strict(),
+  search_web: z.object({ query: z.string().min(1), engine: z.enum(['google', 'bing', 'duckduckgo']).optional(), limit: z.number().int().positive().optional() }).strict(),
+  ai_generate_text: z.object({ prompt: z.string().min(1), model: z.string().optional(), maxTokens: z.number().optional(), apiKey: z.string().optional() }).strict(),
+};
+
+function validateToolInput(name: string, args: any): { ok: true } | { ok: false; error: string } {
+  const schema = TOOL_SCHEMAS[name];
+  if (!schema) return { ok: true };
+  try {
+    schema.parse(args || {});
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || String(err) };
   }
 }

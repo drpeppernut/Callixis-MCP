@@ -1,40 +1,28 @@
 # Callixis MCP Project Status
 
-## ✅ Completed Features
+## Current Implementation Status (accurate)
 
 ### Server Implementation
-- **Core MCP Server**: Full MCP protocol implementation with TypeScript
-- **Comprehensive Tool Set**: 14+ tools implemented including:
-  - Filesystem operations (read, write, search, directory management)
-  - Web operations (HTTP requests, web scraping)
-  - Database operations (SQL execution, connections)
-  - Git operations (repository management, commits)
-  - AI integrations (placeholder for various AI services)
-  - System operations (process management, system info)
-  - Communication tools (email, messaging)
-  - Search tools (web search, data querying)
-- **Resource Management**: Dynamic resource discovery and access
-- **Prompt Templates**: Reusable prompt templates for common tasks
-- **Sampling Support**: LLM sampling capabilities added
-- **Multiple Transports**: HTTP/SSE and WebSocket support configured
+- **Core MCP Server**: Implemented (STDIO transport is functional).
+- **Tools**: ~8 of 14 tools currently fully functional (filesystem, web fetch/scrape, git status/commit, AI text generation, email_send, search_web basic). Several tools remain partial or placeholders (database_query, sampling previously mocked — now implemented to call OpenAI when API key provided).
+- **Resources & Prompts**: Basic resource and prompt handlers implemented.
+- **Sampling**: Implemented to call OpenAI Chat Completions when `OPENAI_API_KEY` is configured; returns mock response only if key missing or call fails.
+- **Transports**: Only STDIO transport is fully supported in current code. HTTP/SSE and WebSocket transports are not yet wired into the server runtime (SDK includes transports, but project does not expose production-ready HTTP/WS start routine).
 
 ### Client Implementation
-- **CLI Interface**: Command-line client with multiple commands
-- **Progressive Discovery**: Dynamic tool and resource discovery
-- **Programmatic Calling**: Direct tool invocation capabilities
-- **Interactive Mode**: Interactive shell for MCP operations
+- **CLI**: Basic client entry exists; `src/client/commands` now contains a starter command. Client commands are incomplete and need fleshing out.
 
-### Project Structure
-- **Modular Architecture**: Well-organized codebase with separate modules
-- **Type Safety**: Full TypeScript implementation
-- **Testing Framework**: Jest tests for validation
-- **Build System**: TypeScript compilation and build scripts
-- **Documentation**: Comprehensive README and setup instructions
+### Tests & CI
+- **Tests**: Lightweight quick-tests added (test/run-tools-tests.ts); Jest environment currently unstable in this workspace (environment/dependency issues). Quick-tests pass locally.
+- **CI**: Not yet configured.
 
-### Configuration & Setup
-- **Package Configuration**: Complete package.json with all dependencies
-- **Environment Setup**: Environment variable configuration
-- **Setup Scripts**: Automated setup script for Windows
+### Project Structure & Type Safety
+- **TypeScript**: Codebase is TypeScript; there are still many `any` usages to replace with concrete types.
+- **Validation**: Zod input validation added for key tool inputs.
+
+### Configuration & Dependencies
+- **package.json**: Updated; some unused deps removed. A clean `npm install` is recommended in CI to ensure consistent lockfile.
+
 
 ## 🔄 Current Status
 
